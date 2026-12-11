@@ -781,6 +781,14 @@ def _result_hash(result: str | None, tool_name: str = "") -> str:
     parsed = safe_json_loads(result or "")
     if parsed is None:
         return _sha256(result or "")
+    if is_guardrail_refusal(parsed):
+        # A refusal means "you already have this answer; nothing changed". Its body carries a RISING
+        # counter (``already_read``, ``already_searched``, "this exact region 5 times"), so hashing it
+        # verbatim makes every refusal differ from the last and the identical-call streak never forms
+        # — the model loops on refusals until the turn budget runs out (cron job caf271c06f48, 74
+        # refused read_file calls in one fire, Dec 2026). The refusal's identity IS the call, which the
+        # signature already carries: one constant hash lets the streak (and its steer) see the loop.
+        return _REFUSAL_RESULT_HASH
     if tool_name == "execute_code":
         parsed = _without_execute_code_metadata(parsed)
     return _sha256(_canonical_json(parsed))
@@ -818,3 +826,7 @@ def _sha256(value: str) -> str:
     # surrogatepass: web-scraped results can carry unpaired UTF-16 surrogates; a
     # strict encode would raise and take down the conversation loop.
     return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+# Constant fingerprint for a harness refusal: see _result_hash.
+_REFUSAL_RESULT_HASH = _sha256("guardrail_refusal")
